@@ -43,14 +43,28 @@ FORBIDDEN_LEAN_RE = re.compile(
 WORKFLOW_SHA_RE = re.compile(r"^\s*-?\s*uses:\s*([^\s#@]+)@([^\s#]+)", re.MULTILINE)
 FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
+# Lean string prefixes whose {...} holes contain code rather than text.
+INTERP_PREFIXES = ("s!", "m!", "f!")
+
 
 def strip_lean_comments_and_strings(src: str) -> str:
-    """Remove Lean 4 line comments (--), nested block comments (/- ... -/), and string literals."""
+    """Remove Lean 4 comments and string text, keeping code inside interpolations.
+
+    Interpolated strings (`s!"..."`, `m!"..."`, `f!"..."`) carry expressions in
+    their `{...}` holes, and those expressions are code. Blanking the whole
+    literal let `s!"{sorry}"` hide a `sorry` from FORBIDDEN_LEAN_RE (Issue #70),
+    so only the text segments of an interpolated literal are masked here; the
+    braces and everything between them are scanned like ordinary source, and
+    nested strings, comments and braces inside a hole are handled by the same
+    loop.
+    """
     out: list[str] = []
     i = 0
     n = len(src)
-    depth = 0
-    in_str = False
+    depth = 0  # block comment nesting
+    in_str = False  # inside a string literal
+    interp = False  # ...and that literal is interpolated, so {...} is code
+    brace = 0  # brace nesting while reading a hole of an interpolated literal
     while i < n:
         if depth > 0:
             if src[i : i + 2] == "/-":
@@ -64,7 +78,13 @@ def strip_lean_comments_and_strings(src: str) -> str:
                     out.append("\n")
                 i += 1
         elif in_str:
-            if src[i] == "\\" and i + 1 < n:
+            if interp and src[i] == "{":
+                in_str = False
+                interp = False
+                brace = 1
+                out.append("{")
+                i += 1
+            elif src[i] == "\\" and i + 1 < n:
                 i += 2
             elif src[i] == '"':
                 in_str = False
@@ -74,7 +94,18 @@ def strip_lean_comments_and_strings(src: str) -> str:
                     out.append("\n")
                 i += 1
         else:
-            if src[i : i + 2] == "/-":
+            if brace > 0 and src[i] == "{":
+                brace += 1
+                out.append(src[i])
+                i += 1
+            elif brace > 0 and src[i] == "}":
+                brace -= 1
+                out.append(src[i])
+                i += 1
+                if brace == 0:
+                    in_str = True
+                    interp = True
+            elif src[i : i + 2] == "/-":
                 depth = 1
                 i += 2
             elif src[i : i + 2] == "--":
@@ -82,6 +113,7 @@ def strip_lean_comments_and_strings(src: str) -> str:
                     i += 1
             elif src[i] == '"':
                 in_str = True
+                interp = "".join(out[-2:]) in INTERP_PREFIXES
                 out.append('""')
                 i += 1
             else:
