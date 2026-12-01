@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import py_compile
 import re
 import sys
 from pathlib import Path
@@ -253,7 +252,10 @@ def main() -> int:
         if not path.is_file():
             continue
         rel = path.relative_to(ROOT).as_posix()
-        if rel.startswith(".git/"):
+        # Skip VCS metadata and bytecode caches. __pycache__ is gitignored but
+        # still on disk after a local run, so counting it made the "scanned N
+        # files" line depend on whether the guard had been run before.
+        if rel.startswith(".git/") or "__pycache__/" in rel:
             continue
         checked["files"] += 1
 
@@ -282,13 +284,15 @@ def main() -> int:
             if pat.search(text):
                 errors.append(f"[POTENTIAL SECRET: {label}] {rel}")
 
-        # 4. Python syntax check
+        # 4. Python syntax check, in memory: py_compile would write a .pyc into
+        # __pycache__, so the guard used to leave behind exactly the files it
+        # then counted on the next run.
         if path.suffix == ".py":
             checked["py"] += 1
             try:
-                py_compile.compile(str(path), doraise=True)
-            except py_compile.PyCompileError as exc:
-                errors.append(f"[PYTHON SYNTAX] {rel}: {exc.msg}")
+                compile(text, rel, "exec")
+            except (SyntaxError, ValueError) as exc:
+                errors.append(f"[PYTHON SYNTAX] {rel}: {exc}")
 
         # 5. JSON validity check
         if path.suffix == ".json":
