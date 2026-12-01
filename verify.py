@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -356,6 +357,15 @@ def main() -> int:
     ap.add_argument("--lake", type=Path, default=None, help="Optional explicit path to lake executable")
     ap.add_argument("--lean", type=Path, default=None, help="Optional explicit path to lean executable")
     ap.add_argument("--elan-home", type=Path, default=Path(os.environ["ELAN_HOME"]) if "ELAN_HOME" in os.environ else None)
+    ap.add_argument(
+        "--build-dir",
+        type=Path,
+        default=None,
+        help="Directory for the intermediate .olean files (default: a fresh system temp directory). "
+        "Useful when the system temp cannot be written to: on such a machine the build finishes and "
+        "then fails with Lean's bare 'failed to create file' on the final olean write, which does not "
+        "say which path was refused.",
+    )
     args = ap.parse_args()
 
     project_dir = args.project.resolve()
@@ -388,7 +398,11 @@ def main() -> int:
         text=True,
     ).strip()
 
-    with tempfile.TemporaryDirectory() as td:
+    cleanup = args.build_dir is None
+    td = tempfile.mkdtemp() if cleanup else str(args.build_dir)
+    if not cleanup:
+        Path(td).mkdir(parents=True, exist_ok=True)
+    try:
         build_dir = Path(td)
         (build_dir / "GoldbachCircleToolkit").mkdir(parents=True, exist_ok=True)
         env["LEAN_PATH"] = str(build_dir) + os.pathsep + base_lean_path
@@ -449,6 +463,9 @@ def main() -> int:
             if extra:
                 print(f"ERROR: Disallowed axioms in {decl}: {sorted(extra)}", file=sys.stderr)
                 return 4
+    finally:
+        if cleanup:
+            shutil.rmtree(td, ignore_errors=True)
 
     print(f"ALL CHECKS PASSED ({len(AUDIT_DECLS)} declarations verified; standard axioms only; toolchain={toolchain})")
     return 0

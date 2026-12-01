@@ -186,6 +186,8 @@ python research/grh-circle-toolkit/verify.py
 python verify.py --project "$REPO/lean"
 ```
 > **内存提示**（感谢 `@yanshiqwq` 在 Issue `#2` 的独立 aarch64 实测）：`verify.py` 顺序编译全部 22 个 `import Mathlib` 模块，单个模块峰值 RSS 约 **6–7 GB**；总内存 `< 12 GiB` 的机器请保持顺序编译（勿并发起多个 `lean` 进程）。
+>
+> **临时目录提示**：中间 `.olean` 默认写在系统临时目录。若该盘不可写或空间不足，编译会在**最后一步写 olean 时**失败，只留下 Lean 的 `failed to create file`，看不出是哪个路径被拒。这时用 `--build-dir /path/with/space` 把中间产物放到别的盘；该目录不会自动清理，重跑时可以直接复用。
 
 ### 0b. 如何将纯 Mathlib 模块抄录进 `goldbach-proofs` 单文件交付（通过 `local_check_proof`）
 
