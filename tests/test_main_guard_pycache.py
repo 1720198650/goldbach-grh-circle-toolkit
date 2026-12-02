@@ -79,7 +79,43 @@ class PycacheTest(unittest.TestCase):
             "the guard created bytecode while checking Python files",
         )
 
+    def test_force_added_lean_under_pycache_is_still_scanned(self) -> None:
+        # A path-component match on "__pycache__" alone would let this through;
+        # the skip must cover bytecode only.
+        self._add_lean("Ok.lean", "theorem ok : True := trivial\n")
+        evil_dir = self.root / "lean" / "GoldbachCircleToolkit" / "__pycache__"
+        evil_dir.mkdir(parents=True)
+        (evil_dir / "Evil.lean").write_text("theorem bad : False := sorry\n", encoding="utf-8", newline="\n")
+        proc = run_guard(self.root)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("LEAN SOUNDNESS", proc.stderr)
+        self.assertIn("__pycache__/Evil.lean", proc.stderr)
+
+    def test_force_added_secret_under_pycache_is_still_scanned(self) -> None:
+        self._add_lean("Ok.lean", "theorem ok : True := trivial\n")
+        cache = self.root / "__pycache__"
+        cache.mkdir()
+        # Assembled at runtime so this test file does not trip the guard itself.
+        header = "-----BEGIN " + "RSA PRIVATE KEY-----\n"
+        (cache / "id_rsa").write_text(header, encoding="utf-8", newline="\n")
+        proc = run_guard(self.root)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("FORBIDDEN FILE", proc.stderr)
+
+    def test_invalid_utf8_is_rejected_like_py_compile(self) -> None:
+        # Decoding with errors="replace" turns the byte into U+FFFD, which compile()
+        # happily accepts; py_compile rejects the same file. Compiling the raw bytes
+        # keeps the two in step. The bad byte has to sit in a string literal: both
+        # py_compile and compile() tolerate invalid UTF-8 inside comments.
+        self._add_lean("Ok.lean", "theorem ok : True := trivial\n")
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts" / "bad.py").write_bytes(b"s = '\xff'\n")
+        proc = run_guard(self.root)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("[PYTHON SYNTAX]", proc.stderr)
+
     def test_syntax_errors_are_still_reported(self) -> None:
+
         self._add_lean("Ok.lean", "theorem ok : True := trivial\n")
         (self.root / "scripts").mkdir()
         (self.root / "scripts" / "broken.py").write_text("def f(:\n", encoding="utf-8", newline="\n")

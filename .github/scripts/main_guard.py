@@ -13,6 +13,7 @@ LF_EXTS = {".lean", ".py", ".sh", ".yml", ".yaml"}
 FORBIDDEN_EXTS = {".olean", ".ilean", ".exe", ".dll", ".so", ".dylib", ".pem", ".key", ".p12", ".pfx"}
 FORBIDDEN_FILENAMES = {".env", ".env.local", ".env.production", "id_rsa", "id_ed25519", "credentials.json"}
 MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB
+BYTECODE_EXTS = {".pyc", ".pyo"}
 
 # Split token prefixes to avoid self-matching
 SECRET_PATTERNS = [
@@ -252,10 +253,17 @@ def main() -> int:
         if not path.is_file():
             continue
         rel = path.relative_to(ROOT).as_posix()
-        # Skip VCS metadata and bytecode caches. __pycache__ is gitignored but
-        # still on disk after a local run, so counting it made the "scanned N
-        # files" line depend on whether the guard had been run before.
-        if rel.startswith(".git/") or "__pycache__/" in rel:
+        # Skip VCS metadata and interpreter bytecode caches. Both are gitignored but
+        # still on disk after a local run, so counting them made the "scanned N files"
+        # line depend on whether the guard had been run before.
+        #
+        # The bytecode skip stays deliberately narrow: matching "__pycache__" alone
+        # would let a force-added `__pycache__/Evil.lean` or `__pycache__/id_rsa`
+        # continue past every check below, so it only ever covers the .pyc/.pyo files
+        # the interpreter writes into such a directory.
+        if rel.startswith(".git/"):
+            continue
+        if "__pycache__" in path.parts and path.suffix.lower() in BYTECODE_EXTS:
             continue
         checked["files"] += 1
 
@@ -290,7 +298,12 @@ def main() -> int:
         if path.suffix == ".py":
             checked["py"] += 1
             try:
-                compile(text, rel, "exec")
+                # Compile the raw bytes, not the errors="replace" text: decoding with
+                # replacement turns invalid UTF-8 into U+FFFD, which Python accepts
+                # inside comments and string literals where py_compile would reject
+                # the file outright. compile() honours PEP 263 on bytes and still
+                # writes nothing.
+                compile(raw, rel, "exec")
             except (SyntaxError, ValueError) as exc:
                 errors.append(f"[PYTHON SYNTAX] {rel}: {exc}")
 
